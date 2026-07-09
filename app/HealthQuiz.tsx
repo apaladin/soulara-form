@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import confetti from "canvas-confetti";
+import { playPop, playCollect, playWin, setMuted, unlockAudio } from "./sfx";
 
 /* ------------------------------------------------------------------ */
 /*  Types & data                                                       */
@@ -20,12 +21,12 @@ type Answers = {
 };
 
 const GOALS = [
-  { id: "energy", emoji: "⚡", label: "More energy", desc: "Beat the afternoon slump" },
-  { id: "weight", emoji: "🎯", label: "Manage weight", desc: "Feel good in my body" },
-  { id: "muscle", emoji: "💪", label: "Build strength", desc: "Fuel & recover better" },
-  { id: "gut", emoji: "🌱", label: "Gut health", desc: "Less bloat, better digestion" },
-  { id: "immunity", emoji: "🛡️", label: "Immunity", desc: "Stay resilient year-round" },
-  { id: "glow", emoji: "✨", label: "Skin & glow", desc: "Nourish from within" },
+  { id: "energy", emoji: "⚡", label: "More energy", desc: "Beat the afternoon slump", cheer: "Let's supercharge your day!" },
+  { id: "weight", emoji: "🎯", label: "Manage weight", desc: "Feel good in my body", cheer: "Balance mode: on!" },
+  { id: "muscle", emoji: "💪", label: "Build strength", desc: "Fuel & recover better", cheer: "Time to build strength!" },
+  { id: "gut", emoji: "🌱", label: "Gut health", desc: "Less bloat, better digestion", cheer: "Happy gut, happy you!" },
+  { id: "immunity", emoji: "🛡️", label: "Immunity", desc: "Stay resilient year-round", cheer: "Building your shield!" },
+  { id: "glow", emoji: "✨", label: "Skin & glow", desc: "Nourish from within", cheer: "Glow-up loading…" },
 ];
 
 const DEFICIENCIES = [
@@ -40,11 +41,24 @@ const DEFICIENCIES = [
 ];
 
 const ACTIVITY = [
-  { id: "low", emoji: "🛋️", label: "Mostly resting", desc: "Desk life, little exercise" },
-  { id: "light", emoji: "🚶", label: "Lightly active", desc: "A few walks or workouts weekly" },
-  { id: "active", emoji: "🏃", label: "Active", desc: "Exercise most days" },
-  { id: "athlete", emoji: "🏋️", label: "Very active", desc: "Intense training or physical job" },
+  { id: "low", emoji: "🛋️", label: "Mostly resting", desc: "Desk life, little exercise", cheer: "Rest is part of the plan" },
+  { id: "light", emoji: "🚶", label: "Lightly active", desc: "A few walks or workouts weekly", cheer: "Every step counts!" },
+  { id: "active", emoji: "🏃", label: "Active", desc: "Exercise most days", cheer: "Love the momentum!" },
+  { id: "athlete", emoji: "🏋️", label: "Very active", desc: "Intense training or physical job", cheer: "Beast mode — respect!" },
 ];
+
+const SEX_CHEER: Record<string, string> = {
+  female: "Perfect — tailoring everything to you! 🙌",
+  male: "Perfect — tailoring everything to you! 🙌",
+};
+
+/* encouraging line shown when each ingredient is collected on slider rounds */
+const COLLECT_CHEER: Record<number, string> = {
+  2: "Age locked in — nice! 🎂",
+  3: "Height noted, looking good! 📏",
+  4: "Got it — every body's welcome 💪",
+  6: "Power-ups equipped! 🧪",
+};
 
 /* the 7 collectible ingredients that build your bowl — one per question */
 const INGREDIENTS = ["🥬", "🍓", "🥑", "🍌", "🥜", "🫐", "🍯"];
@@ -95,8 +109,9 @@ export default function HealthQuiz() {
   const [streak, setStreak] = useState(0);
   const [doneSteps, setDoneSteps] = useState<number[]>([]);
   const [floaters, setFloaters] = useState<{ id: number; text: string }[]>([]);
-  const [levelUp, setLevelUp] = useState<string | null>(null);
+  const [reaction, setReaction] = useState<{ emoji: string; msg: string; n: number } | null>(null);
   const [lockedId, setLockedId] = useState<string | null>(null);
+  const [soundOn, setSoundOn] = useState(true);
   const floatId = useRef(0);
   const advancing = useRef(false);
   const firedConfetti = useRef(false);
@@ -124,22 +139,52 @@ export default function HealthQuiz() {
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const toggleSound = () => {
+    setSoundOn((v) => {
+      const nv = !v;
+      setMuted(!nv);
+      if (nv) unlockAudio();
+      return nv;
+    });
+  };
+
   /* ---------- effects ---------- */
   useEffect(() => {
-    if (!levelUp) return;
-    const t = setTimeout(() => setLevelUp(null), 950);
+    if (!reaction) return;
+    const t = setTimeout(() => setReaction(null), 1250);
     return () => clearTimeout(t);
-  }, [levelUp]);
+  }, [reaction]);
 
   /* ---------- fun helpers ---------- */
+  const originOf = (e?: { clientX: number; clientY: number }) =>
+    e && typeof window !== "undefined"
+      ? { x: e.clientX / window.innerWidth, y: e.clientY / window.innerHeight }
+      : { x: 0.5, y: 0.5 };
+
   const burst = (e?: { clientX: number; clientY: number }) => {
     const colors = ["#26a678", "#47c493", "#ffcf5c", "#ff7a59"];
-    const origin =
-      e && typeof window !== "undefined"
-        ? { x: e.clientX / window.innerWidth, y: e.clientY / window.innerHeight }
-        : { x: 0.5, y: 0.5 };
-    confetti({ particleCount: 24, spread: 62, startVelocity: 28, scalar: 0.85, ticks: 90, gravity: 1.1, origin, colors });
+    confetti({ particleCount: 24, spread: 62, startVelocity: 28, scalar: 0.85, ticks: 90, gravity: 1.1, origin: originOf(e), colors });
     if (typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate?.(12);
+  };
+
+  /* rain the *chosen* emoji as confetti + a splash of brand colour */
+  const emojiBurst = (emoji: string, e?: { clientX: number; clientY: number }) => {
+    const origin = originOf(e);
+    const colors = ["#26a678", "#47c493", "#ffcf5c", "#ff7a59"];
+    try {
+      const shape = (confetti as unknown as { shapeFromText: (o: { text: string; scalar: number }) => unknown }).shapeFromText({ text: emoji, scalar: 2.4 });
+      confetti({ shapes: [shape as never], scalar: 2.4, particleCount: 16, spread: 75, startVelocity: 34, gravity: 1.05, ticks: 140, origin });
+    } catch {
+      /* older canvas-confetti without shapeFromText — colour burst is enough */
+    }
+    confetti({ particleCount: 20, spread: 60, startVelocity: 26, scalar: 0.8, ticks: 90, gravity: 1.1, origin, colors });
+    if (typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate?.([10, 30, 14]);
+  };
+
+  /* selection-specific encouragement: emoji rain + a tailored pop-up */
+  const celebrate = (e: React.MouseEvent, emoji: string, msg: string) => {
+    emojiBurst(emoji, e);
+    setReaction({ emoji, msg, n: doneSteps.length + 1 });
   };
 
   const addFloater = (text: string) => {
@@ -156,8 +201,7 @@ export default function HealthQuiz() {
     setXp((x) => x + gain);
     setStreak((st) => st + 1);
     addFloater(`+${gain} XP`);
-    const newLevel = doneSteps.length + 1;
-    setLevelUp(`⭐ Ingredient ${newLevel}/7 collected!`);
+    playCollect();
   };
 
   const advanceFrom = (s: number) => {
@@ -165,26 +209,26 @@ export default function HealthQuiz() {
     else go(s + 1);
   };
 
-  /* single-select: tap an option → celebrate → auto-advance */
-  const chooseAndGo = (e: React.MouseEvent, s: number, id: string, apply: () => void) => {
+  /* single-select: tap an option → tailored celebration → auto-advance */
+  const chooseAndGo = (e: React.MouseEvent, s: number, id: string, emoji: string, msg: string, apply: () => void) => {
     if (advancing.current) return;
     advancing.current = true;
-    burst(e);
     apply();
+    celebrate(e, emoji, msg);
     award(s);
     setLockedId(id);
     setTimeout(() => {
       setLockedId(null);
       advancing.current = false;
       advanceFrom(s);
-    }, 620);
+    }, 880);
   };
 
   /* slider / multi-select: explicit "collect" button */
-  const collectAndGo = (e: React.MouseEvent, s: number) => {
-    burst(e);
+  const collectAndGo = (e: React.MouseEvent, s: number, emoji: string, msg: string) => {
+    celebrate(e, emoji, msg);
     award(s);
-    advanceFrom(s);
+    setTimeout(() => advanceFrom(s), 880);
   };
 
   const toggleDeficiency = (id: string) => {
@@ -211,7 +255,10 @@ export default function HealthQuiz() {
 
   const finish = () => {
     go(TOTAL_QUESTIONS + 1);
-    setTimeout(bigConfetti, 250);
+    setTimeout(() => {
+      bigConfetti();
+      playWin();
+    }, 250);
   };
 
   const restart = () => {
@@ -248,7 +295,12 @@ export default function HealthQuiz() {
 
       <div className="brandbar">
         <div className="brand"><span className="leaf"><LeafIcon /></span>Soulara</div>
-        {!isWelcome && !isResults && <span className="step-count">{questionIndex} / {TOTAL_QUESTIONS}</span>}
+        <div className="brandbar-right">
+          {!isWelcome && !isResults && <span className="step-count">{questionIndex} / {TOTAL_QUESTIONS}</span>}
+          <button className="sound-toggle" onClick={toggleSound} aria-label={soundOn ? "Mute sound" : "Unmute sound"} title={soundOn ? "Sound on" : "Sound off"}>
+            {soundOn ? "🔊" : "🔇"}
+          </button>
+        </div>
       </div>
 
       {/* HUD + progress + ingredient tray */}
@@ -305,7 +357,7 @@ export default function HealthQuiz() {
                 <div className="perk"><span className="dot">🏆</span> Unlock your custom bowl + a welcome offer</div>
               </div>
               <div className="nav">
-                <button className="btn btn-primary" onClick={() => go(1)}>
+                <button className="btn btn-primary" onClick={() => { unlockAudio(); playPop(); go(1); }}>
                   Let&apos;s play <span className="arrow-nudge"><ArrowIcon /></span>
                 </button>
               </div>
@@ -320,7 +372,7 @@ export default function HealthQuiz() {
               <div className="tiles">
                 {(["female", "male"] as const).map((s) => (
                   <button key={s} className={`tile ${a.sex === s ? "selected" : ""} ${lockedId === s ? "locked" : ""}`}
-                    onClick={(e) => chooseAndGo(e, 1, s, () => setA({ ...a, sex: s }))}>
+                    onClick={(e) => chooseAndGo(e, 1, s, s === "female" ? "🙋‍♀️" : "🙋‍♂️", SEX_CHEER[s], () => setA({ ...a, sex: s }))}>
                     <span className="big-emoji">{s === "female" ? "🙋‍♀️" : "🙋‍♂️"}</span>
                     <span className="label">{s === "female" ? "Female" : "Male"}</span>
                   </button>
@@ -338,7 +390,7 @@ export default function HealthQuiz() {
               <div className="slider-value"><span className="num">{a.age}</span><span className="unit">years</span><div className="hint">{ageHint(a.age)}</div></div>
               <Slider min={16} max={80} value={a.age} onChange={(v) => setA({ ...a, age: v })} />
               <div className="range-ends"><span>16</span><span>80+</span></div>
-              <CollectNav step={step} onCollect={collectAndGo} go={go} />
+              <CollectNav step={step} onCollect={collectAndGo} go={go} emoji={INGREDIENTS[step - 1]} msg={COLLECT_CHEER[step]} />
             </>
           )}
 
@@ -356,7 +408,7 @@ export default function HealthQuiz() {
               </div>
               <Slider min={140} max={210} value={a.heightCm} onChange={(v) => setA({ ...a, heightCm: v })} />
               <div className="range-ends"><span>140cm</span><span>210cm</span></div>
-              <CollectNav step={step} onCollect={collectAndGo} go={go} />
+              <CollectNav step={step} onCollect={collectAndGo} go={go} emoji={INGREDIENTS[step - 1]} msg={COLLECT_CHEER[step]} />
             </>
           )}
 
@@ -372,7 +424,7 @@ export default function HealthQuiz() {
               <div className="slider-value"><span className="num">{weightUnit === "kg" ? a.weightKg : Math.round(a.weightKg * 2.20462)}</span><span className="unit">{weightUnit}</span><div className="hint">{weightHint(a.weightKg)}</div></div>
               <Slider min={40} max={150} value={a.weightKg} onChange={(v) => setA({ ...a, weightKg: v })} />
               <div className="range-ends"><span>40kg</span><span>150kg</span></div>
-              <CollectNav step={step} onCollect={collectAndGo} go={go} />
+              <CollectNav step={step} onCollect={collectAndGo} go={go} emoji={INGREDIENTS[step - 1]} msg={COLLECT_CHEER[step]} />
             </>
           )}
 
@@ -383,7 +435,7 @@ export default function HealthQuiz() {
               <div className="options">
                 {GOALS.map((g) => (
                   <button key={g.id} className={`option ${a.goal === g.id ? "selected" : ""} ${lockedId === g.id ? "locked" : ""}`}
-                    onClick={(e) => chooseAndGo(e, 5, g.id, () => setA({ ...a, goal: g.id }))}>
+                    onClick={(e) => chooseAndGo(e, 5, g.id, g.emoji, `${g.cheer} ${g.emoji}`, () => setA({ ...a, goal: g.id }))}>
                     <span className="emoji">{g.emoji}</span>
                     <span><span className="label">{g.label}</span><div className="desc">{g.desc}</div></span>
                     <span className="check"><CheckIcon /></span>
@@ -401,7 +453,12 @@ export default function HealthQuiz() {
               <div className="options two">
                 {DEFICIENCIES.map((d) => (
                   <button key={d.id} className={`option ${a.deficiencies.includes(d.id) ? "selected" : ""}`}
-                    onClick={(e) => { burst(e); toggleDeficiency(d.id); }}>
+                    onClick={(e) => {
+                      const adding = !a.deficiencies.includes(d.id);
+                      if (adding) emojiBurst(d.emoji, e); else burst(e);
+                      playPop();
+                      toggleDeficiency(d.id);
+                    }}>
                     <span className="emoji">{d.emoji}</span>
                     <span className="label">{d.label}</span>
                     <span className="check"><CheckIcon /></span>
@@ -410,7 +467,7 @@ export default function HealthQuiz() {
               </div>
               <div className="nav">
                 <button className="btn btn-ghost" onClick={() => go(step - 1)}>Back</button>
-                <button className="btn btn-primary" disabled={a.deficiencies.length === 0} onClick={(e) => collectAndGo(e, 6)}>
+                <button className="btn btn-primary" disabled={a.deficiencies.length === 0} onClick={(e) => collectAndGo(e, 6, "🧪", COLLECT_CHEER[6])}>
                   Collect ingredient 🧺
                 </button>
               </div>
@@ -425,7 +482,7 @@ export default function HealthQuiz() {
               <div className="options">
                 {ACTIVITY.map((ac) => (
                   <button key={ac.id} className={`option ${a.activity === ac.id ? "selected" : ""} ${lockedId === ac.id ? "locked" : ""}`}
-                    onClick={(e) => chooseAndGo(e, 7, ac.id, () => setA({ ...a, activity: ac.id }))}>
+                    onClick={(e) => chooseAndGo(e, 7, ac.id, ac.emoji, `${ac.cheer} ${ac.emoji}`, () => setA({ ...a, activity: ac.id }))}>
                     <span className="emoji">{ac.emoji}</span>
                     <span><span className="label">{ac.label}</span><div className="desc">{ac.desc}</div></span>
                     <span className="check"><CheckIcon /></span>
@@ -494,15 +551,21 @@ export default function HealthQuiz() {
         ))}
       </AnimatePresence>
 
-      {/* level-up banner */}
+      {/* selection-specific encouragement pop */}
       <AnimatePresence>
-        {levelUp && (
-          <motion.div className="levelup"
-            initial={{ scale: 0.4, opacity: 0, rotate: -6 }}
-            animate={{ scale: 1, opacity: 1, rotate: 0 }}
-            exit={{ scale: 0.6, opacity: 0 }}
-            transition={{ type: "spring", stiffness: 400, damping: 18 }}>
-            {levelUp}
+        {reaction && (
+          <motion.div className="reaction"
+            initial={{ scale: 0.5, opacity: 0, y: 14, rotate: -5 }}
+            animate={{ scale: 1, opacity: 1, y: 0, rotate: 0 }}
+            exit={{ scale: 0.7, opacity: 0, y: -10 }}
+            transition={{ type: "spring", stiffness: 420, damping: 20 }}>
+            <motion.span className="reaction-emoji"
+              animate={{ rotate: [-8, 8, -8], scale: [1, 1.12, 1] }}
+              transition={{ duration: 0.7, repeat: Infinity, ease: "easeInOut" }}>
+              {reaction.emoji}
+            </motion.span>
+            <span className="reaction-msg">{reaction.msg}</span>
+            <span className="reaction-sub">🧺 Ingredient {reaction.n}/7 collected</span>
           </motion.div>
         )}
       </AnimatePresence>
@@ -531,15 +594,19 @@ function CollectNav({
   step,
   onCollect,
   go,
+  emoji,
+  msg,
 }: {
   step: number;
-  onCollect: (e: React.MouseEvent, s: number) => void;
+  onCollect: (e: React.MouseEvent, s: number, emoji: string, msg: string) => void;
   go: (n: number) => void;
+  emoji: string;
+  msg: string;
 }) {
   return (
     <div className="nav">
       <button className="btn btn-ghost" onClick={() => go(step - 1)}>Back</button>
-      <button className="btn btn-primary" onClick={(e) => onCollect(e, step)}>
+      <button className="btn btn-primary" onClick={(e) => onCollect(e, step, emoji, msg)}>
         Collect ingredient 🧺
       </button>
     </div>
